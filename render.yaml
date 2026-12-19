@@ -5,6 +5,7 @@ services:
   - type: web
     name: deploydesk
     runtime: node
+    plan: free
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/v1/healthz

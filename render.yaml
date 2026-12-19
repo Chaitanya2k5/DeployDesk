@@ -1,0 +1,29 @@
+# Render Blueprint for single-origin DeployDesk (React client + Express API).
+# Keep all secrets out of version control; Render prompts for sync: false values on creation.
+# Run exactly one instance so the in-process monitoring scheduler and project locks do not duplicate.
+services:
+  - type: web
+    name: deploydesk
+    runtime: node
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/v1/healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24.16.0"
+      - key: TRUST_PROXY
+        value: "render"
+      - key: TRUST_LOOPBACK_PROXY
+        value: "false"
+      - key: MONITOR_TARGETS
+        value: "[]"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: INTEGRATION_KEY
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false

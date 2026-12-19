@@ -8,6 +8,7 @@ import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { User } from '../src/models/User.js';
 import { readConfig } from '../src/config.js';
+import { createRenderTrustProxy, evaluateRenderChain, isTrustedRenderProxy } from '../src/proxy.js';
 import { hashPassword, matchesPassword } from '../src/password.js';
 
 const origin = 'http://localhost:5173';
@@ -41,6 +42,48 @@ test('startup requires a named database, strong secret and HTTPS production orig
   assert.throws(() => readConfig({ ...env, JWT_SECRET: 'short' }), /JWT_SECRET/);
   assert.throws(() => readConfig({ ...env, NODE_ENV: 'production' }), /HTTPS/);
   assert.equal(readConfig(env).port, 5000);
+  assert.equal(readConfig({ ...env, TRUST_PROXY: '1' }).trustProxy, false);
+  assert.equal(readConfig({ ...env, TRUST_PROXY: 'render' }).trustProxy, false);
+  const renderCfg = readConfig({
+    ...env,
+    NODE_ENV: 'production',
+    CLIENT_ORIGIN: 'https://example.com',
+    TRUST_PROXY: 'render',
+  });
+  assert.equal(renderCfg.trustLoopbackProxy, false);
+  assert.equal(typeof renderCfg.trustProxy, 'function');
+  const hopCfg = readConfig({
+    ...env,
+    NODE_ENV: 'production',
+    CLIENT_ORIGIN: 'https://example.com',
+    TRUST_PROXY: '1',
+  });
+  assert.equal(hopCfg.trustLoopbackProxy, false);
+  assert.equal(hopCfg.trustProxy, 1);
+  const loopbackCfg = readConfig({
+    ...env,
+    NODE_ENV: 'production',
+    CLIENT_ORIGIN: 'https://example.com',
+    TRUST_LOOPBACK_PROXY: 'true',
+  });
+  assert.equal(loopbackCfg.trustLoopbackProxy, true);
+  assert.equal(loopbackCfg.trustProxy, 'loopback');
+  for (const invalid of ['true', '0', '6', '-1', 'all']) {
+    assert.throws(() => readConfig({ ...env, TRUST_PROXY: invalid }), /TRUST_PROXY/);
+  }
+  for (const conflict of ['1', 'render']) {
+    assert.throws(
+      () =>
+        readConfig({
+          ...env,
+          NODE_ENV: 'production',
+          CLIENT_ORIGIN: 'https://example.com',
+          TRUST_LOOPBACK_PROXY: 'true',
+          TRUST_PROXY: conflict,
+        }),
+      /TRUST_LOOPBACK_PROXY/,
+    );
+  }
 });
 
 test('registration normalizes input, stores a hash and opens a protected session', async () => {
@@ -241,4 +284,233 @@ test('login and registration share a 20-attempt limit without blocking logout or
   }
   await post('logout', {}).expect(204);
   await api.get('/api/v1/auth/me').expect(401);
+});
+
+test('healthz reports 200 when ready and 503 without sensitive data when unavailable', async () => {
+  const ok = await api.get('/api/v1/healthz').expect(200).expect('Cache-Control', 'no-store');
+  assert.deepEqual(ok.body, { status: 'ok' });
+
+  const downApp = createApp({ secret, origin, secure: false }, { isDatabaseReady: () => false });
+  const down = await request(downApp)
+    .get('/api/v1/healthz')
+    .expect(503)
+    .expect('Cache-Control', 'no-store');
+  assert.deepEqual(down.body, { status: 'unavailable' });
+});
+
+test('trust proxy hop limit resists X-Forwarded-For spoofing while isolating client IPs', async () => {
+  const prodOrigin = 'https://example.com';
+  const proxyApp = createApp({ secret, origin: prodOrigin, secure: true }, { trustProxy: 1 });
+  assert.equal(proxyApp.get('trust proxy'), 1);
+  const client = request(proxyApp);
+
+  for (let i = 0; i < 20; i++) {
+    await client
+      .post('/api/v1/auth/login')
+      .set('Origin', prodOrigin)
+      .set('X-Forwarded-For', `10.0.0.${i}, 198.51.100.42`)
+      .send({})
+      .expect(400);
+  }
+  await client
+    .post('/api/v1/auth/login')
+    .set('Origin', prodOrigin)
+    .set('X-Forwarded-For', '172.16.0.99, 198.51.100.42')
+    .send({})
+    .expect(429);
+
+  await client
+    .post('/api/v1/auth/login')
+    .set('Origin', prodOrigin)
+    .set('X-Forwarded-For', '10.0.0.1, 198.51.100.99')
+    .send({})
+    .expect(400);
+});
+
+test('render trust proxy verifies two-phase internal and Cloudflare CIDRs, mapped IPv6, hop caps and out-of-order fail-closed guard', () => {
+  for (const internal of ['127.0.0.1', '10.226.90.99', '100.64.1.5', '::1', '::ffff:10.0.0.1', 'fe80::1']) {
+    assert.equal(isTrustedRenderProxy(internal, 0), true, 'Expected hop 0 trust for ' + internal);
+  }
+  for (const nonInternal of ['81.97.145.24', '172.71.195.123', '2400:cb00::1', 'not-an-ip']) {
+    assert.equal(isTrustedRenderProxy(nonInternal, 0), false, 'Expected hop 0 rejection for ' + nonInternal);
+  }
+  for (const internalUpstream of ['10.226.90.65', '100.64.1.2', '::ffff:10.226.90.65']) {
+    assert.equal(isTrustedRenderProxy(internalUpstream, 1, false), true);
+    assert.equal(isTrustedRenderProxy(internalUpstream, 2, false), true);
+    assert.equal(isTrustedRenderProxy(internalUpstream, 3, false), false, 'Internal not trusted at hop 3');
+    assert.equal(isTrustedRenderProxy(internalUpstream, 1, true), false, 'Never trusted after edge');
+  }
+  for (const cfUpstream of ['172.71.195.123', '104.16.0.1', '::ffff:172.71.195.123', '2400:cb00::1', '2606:4700::1']) {
+    assert.equal(isTrustedRenderProxy(cfUpstream, 1, false), true);
+    assert.equal(isTrustedRenderProxy(cfUpstream, 3, false), true);
+    assert.equal(isTrustedRenderProxy(cfUpstream, 4, false), false, 'Expected hop 4 cap');
+    assert.equal(isTrustedRenderProxy(cfUpstream, 2, true), false, 'Duplicate Cloudflare rejected after edge');
+  }
+  for (const untrusted of [
+    '81.97.145.24',
+    '::ffff:81.97.145.24',
+    '2001:db8::1',
+    'not-an-ip',
+    '127.0.0.1:8080',
+    '',
+  ]) {
+    assert.equal(isTrustedRenderProxy(untrusted, 1), false, 'Expected rejection for ' + untrusted);
+  }
+
+  // Stateful callback wrapper resets on hop 0 and fails closed if called out of sequence.
+  const cb = createRenderTrustProxy();
+  assert.equal(cb('10.226.90.65', 1), false);
+  assert.equal(cb('127.0.0.1', 0), true);
+  assert.equal(cb('172.71.195.123', 1), true);
+  assert.equal(cb('100.64.12.34', 2), false);
+  assert.equal(cb('127.0.0.1', 0), true);
+  assert.equal(cb('100.64.1.10', 1), true);
+
+  // Pure chain evaluation stops immediately after crossing Cloudflare for CGNAT, RFC1918 and duplicate Cloudflare.
+  assert.deepEqual(
+    evaluateRenderChain(['10.226.90.99', '10.226.90.65', '172.71.195.123', '100.64.12.34', '203.0.113.5']),
+    { ip: '100.64.12.34', ips: ['100.64.12.34', '172.71.195.123', '10.226.90.65'] },
+  );
+  assert.deepEqual(
+    evaluateRenderChain(['10.226.90.99', '10.226.90.65', '172.71.195.123', '10.1.2.3', '203.0.113.5']),
+    { ip: '10.1.2.3', ips: ['10.1.2.3', '172.71.195.123', '10.226.90.65'] },
+  );
+  assert.deepEqual(
+    evaluateRenderChain(['10.226.90.99', '10.226.90.65', '172.71.195.123', '104.16.0.1', '203.0.113.5']),
+    { ip: '104.16.0.1', ips: ['104.16.0.1', '172.71.195.123', '10.226.90.65'] },
+  );
+});
+
+test('render trust proxy handles variable multi-hop chains while blocking CGNAT, RFC1918, duplicate Cloudflare, malformed and excessive spoofing', async () => {
+  const prodOrigin = 'https://example.com';
+  const renderApp = createApp(
+    { secret, origin: prodOrigin, secure: true },
+    { trustProxy: createRenderTrustProxy() },
+  );
+  assert.equal(typeof renderApp.get('trust proxy'), 'function');
+  const client = request(renderApp);
+
+  const clientAChains = [
+    '198.51.100.42, 172.71.195.123, 10.226.90.65',
+    '198.51.100.42, 2606:4700::1, 100.64.1.10',
+    '198.51.100.42, 10.226.90.65',
+    '198.51.100.42, ::ffff:172.71.195.123, 100.64.1.10, ::ffff:10.226.90.65',
+  ];
+  for (let i = 0; i < 20; i++) {
+    await client
+      .post(i % 2 ? '/api/v1/auth/login' : '/api/v1/auth/register')
+      .set('Origin', prodOrigin)
+      .set('X-Forwarded-For', clientAChains[i % clientAChains.length])
+      .set('CF-Connecting-IP', `203.0.113.${i + 1}`)
+      .set('True-Client-IP', `203.0.113.${i + 50}`)
+      .send({})
+      .expect(400);
+  }
+
+  for (const spoofed of [
+    '203.0.113.5, 198.51.100.42, 172.71.195.123, 10.226.90.65',
+    '10.0.0.99, 198.51.100.42, 172.71.195.123, 10.226.90.65',
+    '104.16.0.1, 198.51.100.42, 172.71.195.123, 10.226.90.65',
+    'not-an-ip, 198.51.100.42, 172.71.195.123, 10.226.90.65',
+    '198.51.100.42, 10.226.90.65',
+  ]) {
+    await client
+      .post('/api/v1/auth/login')
+      .set('Origin', prodOrigin)
+      .set('X-Forwarded-For', spoofed)
+      .set('CF-Connecting-IP', '192.0.2.10')
+      .set('True-Client-IP', '192.0.2.11')
+      .send({})
+      .expect(429);
+  }
+
+  // CGNAT, RFC1918, and duplicate Cloudflare clients left of Cloudflare cannot use spoofed prefixes to bypass limits.
+  for (const boundedAddress of [
+    '100.64.12.34',
+    '::ffff:100.64.12.35',
+    '10.1.2.3',
+    '172.16.0.5',
+    '192.168.1.5',
+    '104.16.0.1',
+  ]) {
+    for (let i = 0; i < 20; i++) {
+      await client
+        .post('/api/v1/auth/login')
+        .set('Origin', prodOrigin)
+        .set('X-Forwarded-For', `203.0.113.${i + 1}, ${boundedAddress}, 172.71.195.123, 10.226.90.65`)
+        .send({})
+        .expect(400);
+    }
+    await client
+      .post('/api/v1/auth/login')
+      .set('Origin', prodOrigin)
+      .set('X-Forwarded-For', `203.0.113.250, ${boundedAddress}, 172.71.195.123, 10.226.90.65`)
+      .send({})
+      .expect(429);
+  }
+
+  // Another client behind the same Render LB and Cloudflare edge gets an independent bucket.
+  await client
+    .post('/api/v1/auth/login')
+    .set('Origin', prodOrigin)
+    .set('X-Forwarded-For', '198.51.100.99, 172.71.195.123, 10.226.90.65')
+    .send({})
+    .expect(400);
+
+  // Excessive proxy hop chain (>4 hops) stops at hop 4 instead of walking into spoofed left entries.
+  const excessiveApp = createApp(
+    { secret, origin: prodOrigin, secure: true },
+    { trustProxy: createRenderTrustProxy() },
+  );
+  const excessiveClient = request(excessiveApp);
+  for (let i = 0; i < 20; i++) {
+    await excessiveClient
+      .post('/api/v1/auth/login')
+      .set('Origin', prodOrigin)
+      .set('X-Forwarded-For', `203.0.113.${i + 1}, 198.51.100.77, 172.71.195.123, 104.16.0.1, 100.64.1.10, 10.226.90.65`)
+      .send({})
+      .expect(400);
+  }
+  await excessiveClient
+    .post('/api/v1/auth/login')
+    .set('Origin', prodOrigin)
+    .set('X-Forwarded-For', '203.0.113.200, 198.51.100.88, 172.71.195.123, 104.16.0.1, 100.64.1.10, 10.226.90.65')
+    .send({})
+    .expect(429);
+});
+
+test('render trust proxy is request-isolated across concurrent interleaved requests and repeated req.ip / req.ips reads', async () => {
+  const probeApp = createApp(
+    { secret, origin: 'https://example.com', secure: true },
+    { trustProxy: createRenderTrustProxy() },
+  );
+  probeApp.get('/__test-ip', async (req, res) => {
+    const firstIp = req.ip;
+    const firstIps = req.ips;
+    firstIps.push('mutated');
+    await new Promise((resolve) => setTimeout(resolve, req.query.delay ? Number(req.query.delay) : 5));
+    const secondIp = req.ip;
+    const secondIps = req.ips;
+    res.json({ firstIp, secondIp, secondIps });
+  });
+
+  const probe = request(probeApp);
+  const scenarios = [
+    { delay: 25, xff: '203.0.113.5, 100.64.12.34, 172.71.195.123, 10.226.90.65', expectedIp: '100.64.12.34', expectedIps: ['100.64.12.34', '172.71.195.123', '10.226.90.65'] },
+    { delay: 5, xff: '198.51.100.42, 10.226.90.65', expectedIp: '198.51.100.42', expectedIps: ['198.51.100.42', '10.226.90.65'] },
+    { delay: 15, xff: '203.0.113.9, 10.1.2.3, 172.71.195.123, 10.226.90.65', expectedIp: '10.1.2.3', expectedIps: ['10.1.2.3', '172.71.195.123', '10.226.90.65'] },
+    { delay: 1, xff: '198.51.100.99, ::ffff:172.71.195.123, 100.64.1.10, ::ffff:10.226.90.65', expectedIp: '198.51.100.99', expectedIps: ['198.51.100.99', '::ffff:172.71.195.123', '100.64.1.10', '::ffff:10.226.90.65'] },
+  ];
+
+  const responses = await Promise.all(
+    scenarios.map(({ delay, xff }) =>
+      probe.get('/__test-ip?delay=' + delay).set('X-Forwarded-For', xff).expect(200),
+    ),
+  );
+  responses.forEach((response, index) => {
+    const { expectedIp, expectedIps } = scenarios[index];
+    assert.equal(response.body.firstIp, expectedIp);
+    assert.equal(response.body.secondIp, expectedIp);
+    assert.deepEqual(response.body.secondIps, expectedIps);
+  });
 });

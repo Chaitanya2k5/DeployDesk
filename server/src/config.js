@@ -1,4 +1,5 @@
 import { endpoint } from './services/outbound.js';
+import { createRenderTrustProxy } from './proxy.js';
 
 export function readTargets(raw) {
   if (!raw) return [];
@@ -62,8 +63,31 @@ export function readConfig(env) {
   ) {
     throw new Error('INTEGRATION_KEY must be a separate random 32-byte hex key.');
   }
+  const trustLoopbackProxy = production && env.TRUST_LOOPBACK_PROXY === 'true';
+  const rawTrustProxy = env.TRUST_PROXY?.trim() ?? '';
+  if (
+    rawTrustProxy &&
+    rawTrustProxy !== 'loopback' &&
+    rawTrustProxy !== 'render' &&
+    !/^[1-5]$/.test(rawTrustProxy)
+  ) {
+    throw new Error('TRUST_PROXY must be "loopback", "render" or an integer between 1 and 5.');
+  }
+  if (env.TRUST_LOOPBACK_PROXY === 'true' && rawTrustProxy && rawTrustProxy !== 'loopback') {
+    throw new Error('TRUST_LOOPBACK_PROXY cannot be combined with TRUST_PROXY=' + rawTrustProxy + '.');
+  }
+  const trustProxy = !production
+    ? false
+    : rawTrustProxy === 'loopback' || trustLoopbackProxy
+      ? 'loopback'
+      : rawTrustProxy === 'render'
+        ? createRenderTrustProxy()
+        : rawTrustProxy
+          ? Number(rawTrustProxy)
+          : false;
   return {
-    trustLoopbackProxy: production && env.TRUST_LOOPBACK_PROXY === 'true',
+    trustLoopbackProxy,
+    trustProxy,
     integrationKey: env.INTEGRATION_KEY ? Buffer.from(env.INTEGRATION_KEY, 'hex') : null,
     targets: readTargets(env.MONITOR_TARGETS),
     mongoUri: MONGODB_URI,

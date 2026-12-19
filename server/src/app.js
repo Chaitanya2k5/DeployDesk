@@ -10,13 +10,20 @@ import path from 'node:path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
+import mongoose from 'mongoose';
 import { authRouter, requestSecurity, requireUser } from './auth.js';
+import { renderProxyMiddleware } from './proxy.js';
 
 const webRoot = path.resolve(import.meta.dirname, '../../client/dist');
 
 export function createApp(auth, options = {}) {
   const app = express();
-  if (auth.secure && options.trustLoopbackProxy) app.set('trust proxy', 'loopback');
+  const trustProxy =
+    options.trustProxy ?? (auth.secure && options.trustLoopbackProxy ? 'loopback' : false);
+  if (trustProxy) app.set('trust proxy', trustProxy);
+  if (typeof trustProxy === 'function' && trustProxy.isRenderProxy) {
+    app.use(renderProxyMiddleware());
+  }
   app.use(
     helmet({
       contentSecurityPolicy: auth.secure
@@ -28,6 +35,10 @@ export function createApp(auth, options = {}) {
   app.use(express.json({ limit: '12kb' }));
   app.use(cookieParser());
   app.use('/api/v1', requestSecurity(auth.origin));
+  app.get('/api/v1/healthz', (_req, res) => {
+    const ready = (options.isDatabaseReady ?? (() => mongoose.connection.readyState === 1))();
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable' });
+  });
   app.use('/api/v1/auth', authRouter(auth));
   app.use(
     [

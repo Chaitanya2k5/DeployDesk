@@ -67,6 +67,22 @@ try {
     );
   }
   console.log('PASS production JavaScript excludes development JSX and local project paths');
+  const healthOk = await api.get('/api/v1/healthz').expect(200).expect('Cache-Control', 'no-store');
+  assert.deepEqual(healthOk.body, { status: 'ok' });
+  const renderConfig = readConfig({
+    MONGODB_URI: database.getUri('production_test'),
+    JWT_SECRET: randomBytes(48).toString('hex'),
+    CLIENT_ORIGIN: 'https://test.example.org',
+    NODE_ENV: 'production',
+    TRUST_PROXY: 'render',
+  });
+  assert.equal(renderConfig.trustLoopbackProxy, false);
+  const renderApp = createApp(renderConfig.auth, renderConfig);
+  assert.equal(typeof renderApp.get('trust proxy'), 'function');
+  await request(renderApp)
+    .get('/api/v1/healthz')
+    .set('X-Forwarded-For', '198.51.100.42, 172.71.195.123, 10.226.90.65')
+    .expect(200);
   await api.get('/api/v1/unlisted').expect(404).expect('Content-Type', /json/);
   await api.get('/api/v1/dashboard').expect(401);
   const result = await api
@@ -84,6 +100,10 @@ try {
       routes.length +
       ' deep links, built assets, protected JSON routes, HSTS and Secure cookies',
   );
+  await mongoose.disconnect();
+  const healthDown = await api.get('/api/v1/healthz').expect(503).expect('Cache-Control', 'no-store');
+  assert.deepEqual(healthDown.body, { status: 'unavailable' });
+  console.log('PASS healthz returns 200 when connected and 503 when disconnected');
 } finally {
   await mongoose.disconnect();
   await database.stop();

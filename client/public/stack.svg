@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 760 520" fill="none">
+  <defs>
+    <pattern id="grid" width="128" height="64" patternUnits="userSpaceOnUse">
+      <path d="M0 0 128 64M0 64 128 0" stroke="#9efac7" stroke-opacity=".17"/>
+    </pattern>
+    <radialGradient id="fade">
+      <stop offset=".45" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="vignette"><ellipse cx="380" cy="280" rx="490" ry="275" fill="url(#fade)"/></mask>
+    <linearGradient id="glass" x2="1" y2="1">
+      <stop stop-color="#22755c"/><stop offset=".58" stop-color="#113d35"/><stop offset="1" stop-color="#206d54"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#509d79"/><stop offset=".08" stop-color="#245d4a"/><stop offset=".48" stop-color="#0a3d32"/>
+      <stop offset=".5" stop-color="#337e63"/><stop offset=".53" stop-color="#15513e"/><stop offset="1" stop-color="#0b3229"/>
+    </linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#f0ffba"/><stop offset=".54" stop-color="#baf57a"/><stop offset="1" stop-color="#81d878"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#97e776"/><stop offset=".48" stop-color="#62b968"/><stop offset=".51" stop-color="#8ddb73"/><stop offset="1" stop-color="#40986b"/>
+    </linearGradient>
+    <path id="face" d="M-162 -9 -18 -81 Q0 -90 18 -81 L162 -9 Q180 0 162 9 L18 81 Q0 90 -18 81 L-162 9 Q-180 0 -162 -9Z"/>
+    <path id="depth" d="M-171 0v17q0 5 9 9l144 72q18 9 36 0l144-72q9-4 9-9V0Z"/>
+    <g id="deck" stroke="#7ed9a5" stroke-width="1.15">
+      <use xlink:href="#depth" fill="url(#edge)"/>
+      <use xlink:href="#face" fill="url(#glass)"/>
+      <use xlink:href="#face" transform="scale(.9)" stroke-opacity=".4"/>
+      <path d="m-139 30 5 2.5m5 2.5 5 2.5m5 2.5 5 2.5" stroke="#baf57a" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g id="node">
+      <circle r="11" fill="#baf57a" fill-opacity=".14"/>
+      <circle r="4" fill="#cfff99"/>
+    </g>
+  </defs>
+  <g mask="url(#vignette)">
+    <rect width="760" height="520" fill="url(#grid)"/>
+    <path d="m0 288 128-64 128 64m512-64-128-64-128 64M0 352l128 64 128-64m512 64-128-64-64 32-128-64" stroke="#a2ed9d" stroke-width="1.6"/>
+    <path d="m64 128 192 96m448 32L384 416l-64-32-256 128" stroke="#bbf794" stroke-dasharray="5 6"/>
+  </g>
+  <use xlink:href="#node" x="128" y="224"/><use xlink:href="#node" x="640" y="160"/>
+  <use xlink:href="#node" x="576" y="384"/><use xlink:href="#node" x="192" y="384"/>
+  <g transform="translate(384 331)">
+    <use xlink:href="#face" y="33" fill="#0b3229" fill-opacity=".48" stroke="#75d899" stroke-dasharray="4 6"/>
+    <use xlink:href="#deck"/>
+    <use xlink:href="#deck" y="-74"/>
+    <path d="M-171 -144v142m342 0v-142M0-65V78" stroke="#baf57a" stroke-dasharray="3 5" stroke-opacity=".65"/>
+    <g transform="translate(0 -148)">
+      <use xlink:href="#depth" fill="url(#rim)" stroke="#c7ffa3"/>
+      <use xlink:href="#face" fill="url(#lid)" stroke="#efffd9" stroke-width="1.8"/>
+      <use xlink:href="#face" transform="scale(.9)" stroke="#f3ffda" stroke-opacity=".8"/>
+      <path d="m-68 2 108-34q9-3 6 3L16 29q-3 6-11 0l-16-15 31-29-47 24-39-2q-11-1-2-5Z" fill="#124c3b"/>
+    </g>
+  </g>
+</svg>

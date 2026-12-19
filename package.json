@@ -1,0 +1,30 @@
+{
+  "name": "deploydesk",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w client",
+    "test:persistence": "node server/scripts/persistence-check.mjs",
+    "test:production": "npm run build && node server/scripts/production-check.mjs",
+    "test:tls": "node server/scripts/tls-check.mjs",
+    "test:browser": "npm run build && node server/scripts/browser.mjs",
+    "local": "npm run build && node --env-file-if-exists=server/.env server/scripts/demo.js --persist",
+    "demo": "npm run build && node server/scripts/demo.js",
+    "db:check": "node --env-file-if-exists=server/.env server/scripts/checkDatabase.js",
+    "start": "npm start -w server",
+    "test": "npm test -w server && npm test -w client"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3"
+  }
+}

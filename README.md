@@ -2,6 +2,12 @@
 
 DeployDesk is a single-server MERN workspace for project management, manually reported releases and observed HTTP availability. The React client and Express API share one origin. MongoDB stores accounts, projects, releases, observations, incident metadata and encrypted connections.
 
+## Live deployment
+
+- **Published application:** [https://deploydesk-dklp.onrender.com](https://deploydesk-dklp.onrender.com)
+- **Published deployment branch:** `enhancement/render-deployment` (single-origin Render Web Service and MongoDB Atlas `DeployDesk-Production`)
+- **Release scope:** Only the published `enhancement/render-deployment` branch is deployed at the URL above; no unpublished local enhancements are live.
+
 ## Quick start
 
 Use Node.js 24.16 and npm 11 from the repository root. On a fresh checkout run
@@ -108,3 +114,17 @@ Send JSON for POST requests. The `Origin` header must exactly match `CLIENT_ORIG
 Run `npm run test:production` for the production-mode checks, `npm run test:persistence` for restart durability, `npm run test:tls` for a local HTTPS check and `npm run test:browser` for the end-to-end browser workflow. The browser suite uses Playwright Core and installed Microsoft Edge by default. Set `BROWSER_CHANNEL=chrome` to use installed Chrome. The HTTPS test requires OpenSSL on PATH or Git for Windows.
 
 For deployment prerequisites, proxy configuration, credentials, backup and limitations, see [Operations](docs/OPERATIONS.md).
+
+## AI Development Experience
+
+DeployDesk underwent five read-only **Code0** architecture and quality reviews during assessment preparation on 19 December 2026, paired with independent source verification and local automated test runs recorded in [the Frigga assessment record](docs/FRIGGA.md) and [the verification record](docs/VERIFICATION.md). Only source-backed findings and sanitized summaries are committed here; raw private conversation transcripts are not stored in the repository.
+
+| Review activity | Core findings checked | Independent verification & outcome |
+| --- | --- | --- |
+| 1. Architecture trace | Single-origin React Fetch client, Express static/API bootstrap, and single-process 5-minute monitoring scheduler (stopped or down processes pause sweeps). | Traced [client API helper](client/src/api.js), [server startup](server/src/index.js), [monitoring service](server/src/services/monitoring.js), and [production checks](server/scripts/production-check.mjs) (`npm run test:production`). Confirmed single-origin routing and documented single-process scheduling/downtime limitations in [operations](docs/OPERATIONS.md). |
+| 2. Backend security & APIs | Logout removes only the current session ID while keeping peer sessions valid; duplicate registration returns `409`; auth rate limiting is per process. | Audited [authentication handlers](server/src/auth.js) and verified session isolation, origin validation, cookie flags, and limit assertions in [auth tests](server/test/auth.test.js). |
+| 3. MongoDB & data integrity | Projects embed bounded environments/services; opening failure observation stores the incident with a partial unique open-incident index; recovery/follow-up updates are separate writes. | Inspected [Project](server/src/models/Project.js), [HealthCheck](server/src/models/HealthCheck.js), and [incident service](server/src/services/incidents.js), then ran [workspace suite](server/test/workspace.test.js) covering incident uniqueness, recovery, and cleanup after interrupted deletions. |
+| 4. React implementation | Environment/service forms keep assigned monitoring targets during unrelated updates, though failed background refreshes could disrupt editing without targeted regression coverage. | Audited [Environments](client/src/Environments.jsx) and [shared data hook/UI](client/src/ui.jsx); verified loading, failed, removed, and approved target-list cases cleanly preserve values in [Workspace.test.jsx](client/src/Workspace.test.jsx). |
+| 5. Automated testing & QA | Full client/server coverage highlighted a cross-test dependency in an earlier dashboard assertion. | Inspected [workspace test isolation](server/test/workspace.test.js#L62-L75) and isolated test fixtures cleanly; split `npm test` counts from standalone browser, TLS, persistence, and production verification suites in [VERIFICATION.md](docs/VERIFICATION.md). |
+
+See [docs/FRIGGA.md](docs/FRIGGA.md) for the complete review matrix, sanitized submission checks, and release checklist.
